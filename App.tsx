@@ -1,7 +1,6 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { MotionDetector } from './services/motionDetection';
-import NeonPanel from './components/NeonPanel';
 import { AppStatus, SecurityLog } from './types';
 
 declare var Peer: any;
@@ -20,7 +19,6 @@ const App: React.FC = () => {
   const peerInstance = useRef<any>(null);
   const dataConn = useRef<any>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
-  const motionDetector = useRef(new MotionDetector());
   const wakeLock = useRef<any>(null);
 
   const PEER_PREFIX = "zurna_v3_";
@@ -129,7 +127,9 @@ const App: React.FC = () => {
   };
 
   const copyMonitorLink = () => {
-    const url = `${window.location.origin}${window.location.pathname}?monitor=${nodeId}`;
+    // Автоматическое определение полного пути для любой структуры URL
+    const baseUrl = window.location.href.split('?')[0];
+    const url = `${baseUrl}?monitor=${nodeId}`;
     navigator.clipboard.writeText(url);
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
@@ -205,7 +205,7 @@ const App: React.FC = () => {
       </div>
 
       <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
-        <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-contain shadow-[0_0_100px_rgba(0,255,204,0.05)]" />
+        <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-contain" />
         
         {isConnecting && (
           <div className="absolute inset-0 bg-black/95 flex flex-col items-center justify-center z-50">
