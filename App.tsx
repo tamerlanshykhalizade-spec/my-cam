@@ -1,13 +1,16 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { MotionDetector } from './services/motionDetection';
 import { AppStatus, SecurityLog } from './types';
 
 declare var Peer: any;
 
 const App: React.FC = () => {
-  const [nodeId, setNodeId] = useState(() => localStorage.getItem('zurna_node_id') || "");
-  const [view, setView] = useState<'landing' | 'processing' | 'dashboard' | 'selection'>('selection');
+  // Константа для автоматического ID
+  const TARGET_ID = "baranina";
+  const PEER_PREFIX = "zurna_v3_";
+
+  const [nodeId, setNodeId] = useState(TARGET_ID);
+  const [view, setView] = useState<'selection' | 'processing' | 'dashboard'>('selection');
   const [status, setStatus] = useState<AppStatus>(AppStatus.STANDBY);
   const [logs, setLogs] = useState<SecurityLog[]>([]);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -15,13 +18,9 @@ const App: React.FC = () => {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const peerInstance = useRef<any>(null);
-  const dataConn = useRef<any>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const wakeLock = useRef<any>(null);
-
-  const PEER_PREFIX = "zurna_v3_";
 
   const addLog = useCallback((event: string, type: SecurityLog['type'] = 'INFO') => {
     const newLog: SecurityLog = {
@@ -38,13 +37,15 @@ const App: React.FC = () => {
     const monitorTarget = params.get('monitor');
 
     if (monitorTarget) {
+      // Режим монитора (просмотр)
       setNodeId(monitorTarget);
       initMonitor(monitorTarget);
-    } else if (nodeId && view === 'selection') {
-      const autoStart = setTimeout(() => {
+    } else {
+      // Режим камеры (трансляция) - АВТОМАТИЧЕСКИЙ ЗАПУСК
+      const timer = setTimeout(() => {
         startBroadcasting();
-      }, 800);
-      return () => clearTimeout(autoStart);
+      }, 1000);
+      return () => clearTimeout(timer);
     }
   }, []);
 
@@ -52,18 +53,23 @@ const App: React.FC = () => {
     if ('wakeLock' in navigator) {
       try {
         wakeLock.current = await (navigator as any).wakeLock.request('screen');
-      } catch (e) {}
+        addLog("Neural WakeLock Active", 'INFO');
+      } catch (e) {
+        addLog("WakeLock Failed", 'WARNING');
+      }
     }
   };
 
   const startBroadcasting = async () => {
-    if (!nodeId) return;
-    localStorage.setItem('zurna_node_id', nodeId);
-    const id = PEER_PREFIX + nodeId.toLowerCase().trim();
+    const id = PEER_PREFIX + TARGET_ID;
     
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { facingMode: 'user', width: { ideal: 640 } }, 
+        video: { 
+          facingMode: 'environment',
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }, 
         audio: true 
       });
       
@@ -78,12 +84,11 @@ const App: React.FC = () => {
         setStatus(AppStatus.ACTIVE);
         setView('processing');
         requestWakeLock();
-        addLog("Neural Link Established", 'INFO');
+        addLog(`System Online: ${TARGET_ID}`, 'INFO');
       });
       
       peer.on('connection', (conn: any) => {
-        dataConn.current = conn;
-        addLog("Monitor Access Granted", 'WARNING');
+        addLog("Remote Link Established", 'WARNING');
       });
 
       peer.on('call', (call: any) => {
@@ -92,8 +97,8 @@ const App: React.FC = () => {
 
       peerInstance.current = peer;
     } catch (e) {
-      addLog("Hardware Failure: Check Permissions", 'CRITICAL');
-      setView('selection');
+      addLog("Hardware Denied", 'CRITICAL');
+      console.error(e);
     }
   };
 
@@ -110,26 +115,27 @@ const App: React.FC = () => {
     const targetId = PEER_PREFIX + targetName.toLowerCase().trim();
     
     const conn = peerInstance.current.connect(targetId, { reliable: true });
+    
     conn.on('open', () => {
-      dataConn.current = conn;
       const call = peerInstance.current.call(targetId, new MediaStream());
       call.on('stream', (stream: MediaStream) => {
         setIsConnecting(false);
         if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
         setStatus(AppStatus.ACTIVE);
+        addLog("Neural Feed Synchronized", 'INFO');
       });
     });
 
-    conn.on('close', () => {
-      setStatus(AppStatus.STANDBY);
-      setTimeout(() => connectToTarget(targetName), 3000);
+    conn.on('error', () => {
+      addLog("Node Offline", 'CRITICAL');
+      setIsConnecting(false);
+      setTimeout(() => connectToTarget(targetName), 5000); // Retry loop
     });
   };
 
   const copyMonitorLink = () => {
-    // Автоматическое определение полного пути для любой структуры URL
     const baseUrl = window.location.href.split('?')[0];
-    const url = `${baseUrl}?monitor=${nodeId}`;
+    const url = `${baseUrl}?monitor=${TARGET_ID}`;
     navigator.clipboard.writeText(url);
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
@@ -138,97 +144,74 @@ const App: React.FC = () => {
   if (view === 'selection') {
     return (
       <div className="h-screen w-screen bg-[#020202] flex flex-col items-center justify-center p-10">
-        <div className="orbitron text-6xl font-black text-[#00ffcc] mb-2 tracking-tighter drop-shadow-[0_0_15px_rgba(0,255,204,0.5)]">ZURNA</div>
-        <div className="text-[10px] text-zinc-600 orbitron tracking-[0.6em] mb-12 uppercase opacity-50">Surveillance Core</div>
-        
-        <div className="w-full max-w-xs space-y-4">
-          <input 
-            placeholder="ENTER_DEVICE_ID" 
-            className="w-full bg-black border border-[#00ffcc]/20 p-5 rounded text-center text-[#00ffcc] orbitron outline-none focus:border-[#00ffcc] transition-all"
-            value={nodeId} onChange={e => setNodeId(e.target.value)}
-          />
-          <button 
-            onClick={startBroadcasting} 
-            className="w-full py-5 bg-[#00ffcc] text-black font-black orbitron rounded shadow-[0_0_25px_rgba(0,255,204,0.4)] active:scale-95 transition-transform"
-          >
-            START TRANSMITTING
-          </button>
+        <div className="orbitron text-5xl font-black text-[#00ffcc] mb-4 animate-pulse">ZURNA</div>
+        <div className="text-[10px] text-[#00ffcc]/50 orbitron tracking-[0.5em] uppercase">Booting Cam: {TARGET_ID}</div>
+        <div className="mt-10 w-48 h-1 bg-zinc-900 overflow-hidden">
+          <div className="h-full bg-[#00ffcc] animate-[loading_2s_ease-in-out_infinite]"></div>
         </div>
+        <style>{`
+          @keyframes loading {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(100%); }
+          }
+        `}</style>
       </div>
     );
   }
 
   if (view === 'processing') {
     return (
-      <div className="h-screen w-screen bg-black flex flex-col items-center justify-center p-12 text-center">
+      <div className="h-screen w-screen bg-black flex flex-col items-center justify-center p-8 relative overflow-hidden">
         <video ref={videoRef} autoPlay playsInline muted className="hidden" />
         
-        <div className="relative mb-16">
-          <div className="w-40 h-40 border-2 border-[#00ffcc] rounded-full flex items-center justify-center bg-[#00ffcc]/5 shadow-[0_0_50px_rgba(0,255,204,0.1)]">
-            <div className="text-[#00ffcc] orbitron text-xs font-bold tracking-[0.3em] animate-pulse">BROADCASTING</div>
+        <div className="w-64 h-64 border border-[#00ffcc]/20 rounded-full flex items-center justify-center relative">
+          <div className="w-56 h-56 border border-[#00ffcc]/40 rounded-full flex items-center justify-center animate-pulse">
+            <div className="text-[#00ffcc] orbitron text-[12px] font-bold tracking-[0.3em]">UPLOADING...</div>
           </div>
-          <div className="absolute -top-2 -right-2 w-4 h-4 bg-red-600 rounded-full animate-ping"></div>
+          <div className="absolute top-4 right-4 w-3 h-3 bg-red-600 rounded-full animate-ping"></div>
         </div>
         
-        <div className="space-y-6 w-full max-w-sm">
-          <div className="orbitron text-white/40 text-[10px] tracking-[0.4em] uppercase">DEVICE_ACTIVE: {nodeId}</div>
+        <div className="mt-12 space-y-4 w-full max-w-xs text-center">
+          <div className="orbitron text-zinc-500 text-[9px] tracking-widest uppercase">Node Identifier</div>
+          <div className="orbitron text-white text-2xl font-black">{TARGET_ID.toUpperCase()}</div>
           
           <button 
             onClick={copyMonitorLink}
-            className={`w-full py-4 border ${copyFeedback ? 'border-green-500 text-green-500' : 'border-[#00ffcc]/30 text-[#00ffcc]'} orbitron text-[10px] rounded transition-all uppercase tracking-widest`}
+            className={`mt-6 w-full py-4 border ${copyFeedback ? 'border-green-500 text-green-500' : 'border-[#00ffcc]/30 text-[#00ffcc]'} orbitron text-[10px] tracking-widest rounded bg-black/50 transition-all`}
           >
-            {copyFeedback ? 'LINK_COPIED' : 'COPY_MONITOR_LINK'}
+            {copyFeedback ? 'LINK_COPIED' : 'COPY_VIEW_LINK'}
           </button>
-
-          <p className="text-zinc-700 text-[8px] orbitron leading-loose uppercase">
-            The stream is live. Use the link above on your PC to view the feed remotely.
-          </p>
         </div>
-
-        <button 
-          onClick={() => { localStorage.clear(); window.location.reload(); }}
-          className="absolute bottom-12 text-zinc-800 text-[8px] orbitron hover:text-red-600 uppercase transition-colors"
-        >
-          Reset Configuration
-        </button>
       </div>
     );
   }
 
   return (
-    <div className="h-screen w-screen bg-[#050505] text-[#00ffcc] flex flex-col font-mono">
-      <div className="p-4 border-b border-[#00ffcc]/10 flex justify-between items-center bg-black/80 backdrop-blur-xl">
-        <div className="flex items-center gap-4">
-          <div className={`w-2 h-2 rounded-full ${status === AppStatus.ACTIVE ? 'bg-[#00ffcc] shadow-[0_0_10px_#00ffcc]' : 'bg-red-600 animate-pulse'}`}></div>
-          <div className="orbitron text-[10px] font-bold tracking-[0.2em]">REMOTE_FEED: {nodeId.toUpperCase()}</div>
+    <div className="h-screen w-screen bg-[#020202] text-[#00ffcc] flex flex-col font-mono">
+      <div className="p-4 border-b border-[#00ffcc]/10 flex justify-between items-center bg-black">
+        <div className="flex items-center gap-3">
+          <div className={`w-2 h-2 rounded-full ${status === AppStatus.ACTIVE ? 'bg-[#00ffcc] shadow-[0_0_8px_#00ffcc]' : 'bg-red-600 animate-pulse'}`}></div>
+          <div className="orbitron text-[10px] font-bold tracking-widest">FEED: {nodeId.toUpperCase()}</div>
         </div>
+        <div className="text-[8px] orbitron text-zinc-600">P2P_TUNNEL_ACTIVE</div>
       </div>
 
-      <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
+      <div className="flex-1 relative bg-black flex items-center justify-center">
         <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-contain" />
         
         {isConnecting && (
-          <div className="absolute inset-0 bg-black/95 flex flex-col items-center justify-center z-50">
+          <div className="absolute inset-0 bg-black/90 flex flex-col items-center justify-center z-50">
             <div className="w-12 h-12 border-2 border-[#00ffcc]/20 border-t-[#00ffcc] rounded-full animate-spin mb-6"></div>
-            <div className="orbitron text-[9px] tracking-[0.5em] text-[#00ffcc] animate-pulse">SYNCING_NEURAL_TUNNEL</div>
-          </div>
-        )}
-        
-        {status !== AppStatus.ACTIVE && !isConnecting && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-12 text-center bg-black/90">
-            <div className="orbitron text-red-500 text-xs mb-4 tracking-[0.3em]">NODE_NOT_RESPONDING</div>
-            <div className="text-[8px] text-zinc-600 uppercase max-w-xs leading-relaxed">
-              Waiting for transmitter {nodeId} to come online...
-            </div>
+            <div className="orbitron text-[9px] tracking-[0.4em] text-[#00ffcc] animate-pulse">SYNCING_CHANNELS</div>
           </div>
         )}
       </div>
 
-      <div className="p-4 h-32 bg-black border-t border-[#00ffcc]/5 overflow-y-auto custom-scrollbar">
+      <div className="p-3 h-24 bg-black border-t border-white/5 overflow-y-auto custom-scrollbar">
         {logs.map(l => (
-          <div key={l.id} className="text-[9px] mb-1 flex gap-4 opacity-70">
-            <span className="text-zinc-800">[{l.timestamp}]</span>
-            <span className={l.type === 'WARNING' ? 'text-[#bc13fe]' : 'text-zinc-400'}>{l.event}</span>
+          <div key={l.id} className="text-[8px] mb-1 flex gap-3 opacity-50">
+            <span className="text-zinc-700">[{l.timestamp}]</span>
+            <span className={l.type === 'CRITICAL' ? 'text-red-500' : 'text-zinc-400'}>{l.event}</span>
           </div>
         ))}
       </div>
